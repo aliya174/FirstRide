@@ -568,3 +568,33 @@ a.btn {
   font-size: 0.85rem;
   color: var(--text-muted);
 }
+
+/* ===== FirstRide visual refresh ===== */
+:root:not([data-theme='dark']){--bg:#eef1fb;--text:#0f1a3a;--text-muted:#4a5578;--border:#dfe4f5;--calm-primary:#3743c4;--calm-primary-hover:#2a339c;--calm-accent:#0b8f82}
+html,body{font-family:'Inter','Segoe UI',system-ui,'Noto Sans Tamil',sans-serif}
+.app-shell{background:radial-gradient(900px 420px at 0% 0%,rgba(99,102,241,.18),transparent),radial-gradient(800px 420px at 100% 10%,rgba(20,184,166,.16),transparent),var(--bg)}
+.top-bar{position:sticky;top:0;z-index:1000;background:linear-gradient(110deg,#0f1a3a,#3743c4 70%,#0b8f82);border:0;padding:14px 22px;box-shadow:0 8px 24px rgba(15,26,58,.28)}
+.top-bar .brand-title{color:#fff;font-size:1.55rem;letter-spacing:-.03em}
+.top-bar .chip-btn{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:999px}
+.top-bar .chip-btn.active{background:#fff;color:#0f1a3a}
+.driver-container{max-width:600px;padding:20px 16px 32px;gap:18px}
+.hospital-container{max-width:1140px;padding:26px 20px;gap:20px}
+.card{border:1px solid var(--border);border-radius:26px;padding:24px;box-shadow:0 16px 40px rgba(31,41,120,.11)}
+.hospital-container .card{border-top:5px solid var(--calm-primary)}
+.hospital-container .card.stat-box{border-top:0}
+.big-title{font-size:1.85rem;letter-spacing:-.03em;line-height:1.2}
+.alert-grid{gap:14px}
+.stat-box{border-radius:18px;border:1px solid var(--border);border-left:6px solid var(--calm-accent);padding:14px 16px}
+.stat-label{text-transform:uppercase;letter-spacing:.08em;font-size:.72rem;font-weight:800;color:var(--text-muted)}
+.stat-val{font-size:1.5rem;font-weight:800;letter-spacing:-.02em}
+.btn-huge{border-radius:20px;min-height:68px;font-weight:800;box-shadow:0 10px 24px rgba(15,26,58,.18);transition:transform .15s,filter .15s}
+.btn-huge:hover{filter:brightness(1.08);transform:translateY(-2px)}
+.btn-huge:active{transform:scale(.97)}
+.btn-emergency{background:linear-gradient(135deg,#f43f5e,#c81e1e);color:#fff;border-color:transparent}
+.btn-calm{background:linear-gradient(135deg,#4f5bd5,#2a339c);color:#fff;border-color:transparent}
+.btn-ready{background:linear-gradient(135deg,#10b981,#047857);color:#fff;border-color:transparent}
+.banner{border-width:0 0 0 6px;border-radius:16px}
+.picture-box{border-radius:22px;background:linear-gradient(160deg,var(--surface-soft),var(--surface));padding:18px}
+.text-input,.landmark-btn{border-radius:14px}
+.sample-pill{padding:4px 12px}
+@media (max-width:480px){.big-title{font-size:1.5rem}.card{padding:18px;border-radius:20px}.top-bar{padding:10px 12px}}
