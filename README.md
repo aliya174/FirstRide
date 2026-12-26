@@ -1,4 +1,21 @@
 # FirstRide
+## Quick Start for Reviewers
+Needs a current Node.js version.
+
+    npm install
+    npm run build
+    npm start
+
+Then open http://localhost:3000
+
+- `/` Front page
+- `/help` Driver screen
+- `/hospital` Hospital screen
+- `/dashboard` Dashboard
+
+Live demo: https://first-ride-bay.vercel.app
+
+**Status:** Theme: Emergency Care that Saves Crash Victims. Prototype with sample data, not yet tested with real hospitals or drivers.
 
 FirstRide helps someone driving a road-crash victim choose which hospital to go to first.
 
