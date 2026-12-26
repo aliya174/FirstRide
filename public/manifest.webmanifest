@@ -1,0 +1,17 @@
+{
+  "name": "FirstRide — Emergency First Hospital",
+  "short_name": "FirstRide",
+  "description": "Helps someone driving a road-crash victim choose the first hospital.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f4c5c",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
