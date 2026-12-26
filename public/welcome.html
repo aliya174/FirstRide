@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FirstRide</title>
+<style>
+*{box-sizing:border-box;margin:0}body{font-family:Inter,"Segoe UI",system-ui,sans-serif;background:#f6f7fc;color:#0f1a3a;line-height:1.5}
+a{text-decoration:none;color:inherit}.wrap{max-width:1120px;margin:auto;padding:0 22px}
+header{background:linear-gradient(125deg,#0f1a3a,#3743c4 65%,#0b8f82);color:#fff;padding-bottom:80px}
+nav{display:flex;justify-content:space-between;align-items:center;padding:20px 0;font-weight:800;font-size:1.35rem}
+nav a{font-size:.95rem;border:1px solid #ffffff66;border-radius:99px;padding:8px 16px}
+h1{font-size:clamp(2.2rem,6vw,4.2rem);line-height:1.08;letter-spacing:-.04em;max-width:13ch;margin:48px 0 18px}
+header p{max-width:54ch;font-size:1.12rem;opacity:.9}
+.btns{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}.b{padding:16px 28px;border-radius:14px;font-weight:700;background:#fff;color:#0f1a3a}.r{background:#e11d48;color:#fff}
+h2{font-size:1.8rem;margin:56px 0 20px;letter-spacing:-.02em}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px}
+.c{background:#fff;border:1px solid #e3e7f5;border-radius:22px;padding:26px;box-shadow:0 14px 34px #1f297814}
+.c b{display:block;font-size:1.15rem;margin-bottom:8px}.n{display:inline-grid;place-items:center;width:38px;height:38px;border-radius:12px;background:#eef0ff;color:#3743c4;font-weight:800;margin-bottom:14px}
+a.c:hover{transform:translateY(-4px);transition:.2s}footer{padding:40px 0;color:#5b6485;font-size:.9rem}
+</style></head><body>
+<header><div class="wrap">
+<nav><span>FirstRide</span><a href="/hospital">Hospital login</a></nav>
+<h1>The right first stop for a crash victim</h1>
+<p>Answer three simple questions, find a suitable hospital and let it know you are coming.</p>
+<div class="btns"><a class="b r" href="tel:108">Call 108</a><a class="b" href="/">Start emergency help →</a></div>
+</div></header>
+<main class="wrap">
+<h2>How it works</h2>
+<div class="grid">
+<div class="c"><span class="n">1</span><b>Check</b>Breathing, awake, bleeding. No medical training needed.</div>
+<div class="c"><span class="n">2</span><b>Match</b>Hospitals are chosen by what they can treat and travel time.</div>
+<div class="c"><span class="n">3</span><b>Alert</b>The hospital replies Ready or Can’t take.</div>
+</div>
+<h2>Open a screen</h2>
+<div class="grid">
+<a class="c" href="/"><b>Driver →</b>Get help for an injured person.</a>
+<a class="c" href="/hospital"><b>Hospital →</b>Receive and answer alerts.</a>
+<a class="c" href="/dashboard"><b>Dashboard →</b>Review response times and reroutes.</a>
+</div>
+<footer>Prototype with sample hospital data. Not tested with real hospitals. In an emergency, call 108.</footer>
+</main></body></html>
