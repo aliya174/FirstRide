@@ -500,9 +500,12 @@ export function createApp({
 
   // Serve built React app locally (on Vercel, CDN serves dist/ directly via vercel.json)
   if (serveStatic && fs.existsSync(DIST_DIR)) {
+    app.get('/', (_req, res) => {
+      res.sendFile(path.join(DIST_DIR, 'welcome.html'));
+    });
     app.use(express.static(DIST_DIR));
     app.get(/^\/(?!api\/|socket\.io\/).*/, (_req, res) => {
-      res.sendFile(path.join(DIST_DIR, 'index.html'));
+      res.sendFile(path.join(DIST_DIR, 'app.html'));
     });
   }
 

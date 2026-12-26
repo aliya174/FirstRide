@@ -81,10 +81,6 @@ export default function App() {
             href="/"
             className="brand-title"
             style={{ textDecoration: 'none' }}
-            onClick={(e) => {
-              e.preventDefault();
-              navigateTo('/');
-            }}
           >
             {t.appName}
           </a>
@@ -112,11 +108,11 @@ export default function App() {
 
           {route.view !== 'driver' && (
             <a
-              href="/"
+              href="/help"
               className="chip-btn subtle"
               onClick={(e) => {
                 e.preventDefault();
-                navigateTo('/');
+                navigateTo('/help');
               }}
             >
               🚗 {t.driverViewLink}

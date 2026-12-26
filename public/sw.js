@@ -1,5 +1,14 @@
-const CACHE_NAME = 'firstride-v2';
-const APP_SHELL = ['/', '/hospital', '/dashboard', '/manifest.webmanifest', '/icon.svg', '/api/hospitals'];
+const CACHE_NAME = 'firstride-v3';
+const APP_SHELL = [
+  '/',
+  '/welcome.html',
+  '/help',
+  '/hospital',
+  '/dashboard',
+  '/manifest.webmanifest',
+  '/icon.svg',
+  '/api/hospitals'
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -40,6 +49,12 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match('/')))
+      .catch(() =>
+        caches.match(request).then((cached) => {
+          if (cached) return cached;
+          if (url.pathname === '/') return caches.match('/');
+          return caches.match('/help');
+        })
+      )
   );
 });
