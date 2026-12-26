@@ -1,5 +1,5 @@
-const CACHE_NAME = 'firstride-v1';
-const APP_SHELL = ['/', '/hospital', '/manifest.webmanifest', '/icon.svg', '/api/hospitals'];
+const CACHE_NAME = 'firstride-v2';
+const APP_SHELL = ['/', '/hospital', '/dashboard', '/manifest.webmanifest', '/icon.svg', '/api/hospitals'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -22,12 +22,15 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Never cache SSE stream or dynamic alert polling
-  if (url.pathname === '/api/events' || url.pathname.startsWith('/api/alerts')) {
+  if (
+    url.pathname.startsWith('/socket.io') ||
+    url.pathname.startsWith('/api/alerts') ||
+    url.pathname.startsWith('/api/track') ||
+    url.pathname.startsWith('/api/dashboard')
+  ) {
     return;
   }
 
-  // Network-first for hospitals JSON and navigation, cache fallback for offline
   event.respondWith(
     fetch(request)
       .then((res) => {

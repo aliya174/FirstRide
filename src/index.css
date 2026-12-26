@@ -6,7 +6,6 @@
   --text-muted: #334155;
   --border: #cbd5e1;
 
-  /* Calm medical/navigation palette */
   --calm-primary: #0f4c5c;
   --calm-primary-hover: #0a3642;
   --calm-accent: #0369a1;
@@ -14,16 +13,38 @@
   --calm-ok-border: #059669;
   --calm-ok-text: #065f46;
 
-  /* Warning / Info (amber/slate, not emergency red) */
   --warn-bg: #fffbeb;
   --warn-border: #d97706;
   --warn-text: #92400e;
 
-  /* Emergency RED — used strictly for 108 / life-threatening emergency */
   --emergency-red: #b91c1c;
   --emergency-red-hover: #991b1b;
   --emergency-bg: #fef2f2;
   --emergency-border: #dc2626;
+}
+
+[data-theme='dark'] {
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-soft: #1e293b;
+  --text: #f8fafc;
+  --text-muted: #cbd5e1;
+  --border: #334155;
+
+  --calm-primary: #0ea5e9;
+  --calm-primary-hover: #0284c7;
+  --calm-accent: #0284c7;
+  --calm-ok-bg: #064e3b;
+  --calm-ok-border: #10b981;
+  --calm-ok-text: #d1fae5;
+
+  --warn-bg: #451a03;
+  --warn-border: #f59e0b;
+  --warn-text: #fde68a;
+
+  --emergency-bg: #450a0a;
+  --emergency-border: #ef4444;
+  --emergency-red: #dc2626;
 }
 
 * {
@@ -50,8 +71,26 @@ a.btn {
 
 .app-shell {
   min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
   display: flex;
   flex-direction: column;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.fade-in {
+  animation: fadeSlide 180ms ease-out;
+}
+
+@keyframes fadeSlide {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .top-bar {
@@ -89,6 +128,18 @@ a.btn {
   letter-spacing: 0.03em;
 }
 
+.sample-pill.status-waiting {
+  background: #e0f2fe;
+  border-color: #0369a1;
+  color: #0c4a6e;
+}
+
+.sample-pill.status-ready {
+  background: var(--calm-ok-bg);
+  border-color: var(--calm-ok-border);
+  color: var(--calm-ok-text);
+}
+
 .top-controls {
   display: flex;
   align-items: center;
@@ -97,13 +148,13 @@ a.btn {
 }
 
 .chip-btn {
-  min-height: 44px;
+  min-height: 42px;
   padding: 8px 14px;
   border-radius: 12px;
   border: 2px solid var(--calm-primary);
   background: var(--surface);
   color: var(--calm-primary);
-  font-size: 0.95rem;
+  font-size: 0.92rem;
   font-weight: 700;
   text-decoration: none;
   display: inline-flex;
@@ -135,7 +186,7 @@ a.btn {
 
 .hospital-container {
   width: 100%;
-  max-width: 960px;
+  max-width: 1000px;
   margin: 0 auto;
   padding: 18px 16px;
   flex: 1;
@@ -149,7 +200,7 @@ a.btn {
   border: 2px solid var(--border);
   border-radius: 18px;
   padding: 20px;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
 }
 
 .banner {
@@ -191,7 +242,7 @@ a.btn {
 }
 
 .lead {
-  font-size: 1.08rem;
+  font-size: 1.06rem;
   color: var(--text-muted);
   margin: 0 0 14px 0;
 }
@@ -202,18 +253,17 @@ a.btn {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  font-size: 1.08rem;
+  font-size: 1.06rem;
   font-weight: 600;
 }
 
-/* Huge accessible touch buttons */
 .btn-huge {
   width: 100%;
   min-height: 76px;
   padding: 16px 20px;
   border-radius: 16px;
   border: 2px solid transparent;
-  font-size: 1.3rem;
+  font-size: 1.25rem;
   font-weight: 800;
   display: flex;
   flex-direction: column;
@@ -230,7 +280,7 @@ a.btn {
 }
 
 .btn-huge .btn-sub {
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 600;
   opacity: 0.92;
 }
@@ -265,7 +315,7 @@ a.btn {
 }
 
 .btn-ready {
-  background: var(--calm-ok-border);
+  background: #059669;
   color: #ffffff;
 }
 
@@ -296,21 +346,21 @@ a.btn {
   background: var(--surface-soft);
   border: 2px solid var(--border);
   border-radius: 16px;
-  padding: 14px;
+  padding: 16px;
   display: flex;
   justify-content: center;
   align-items: center;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .text-input {
   width: 100%;
-  min-height: 54px;
-  padding: 12px 14px;
-  font-size: 1.05rem;
-  border: 2px solid var(--text-muted);
+  min-height: 50px;
+  padding: 10px 14px;
+  font-size: 1rem;
+  border: 2px solid var(--border);
   border-radius: 12px;
-  background: #ffffff;
+  background: var(--surface);
   color: var(--text);
 }
 
@@ -365,6 +415,31 @@ a.btn {
   font-weight: 700;
 }
 
+.toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.toggle-pill {
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  font-size: 0.88rem;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.toggle-pill.on {
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.toggle-pill.off {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+}
+
 .alert-card {
   background: var(--surface);
   border: 2.5px solid var(--calm-primary);
@@ -401,7 +476,7 @@ a.btn {
 }
 
 .stat-label {
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 700;
   color: var(--text-muted);
   text-transform: uppercase;
@@ -409,9 +484,82 @@ a.btn {
 }
 
 .stat-val {
-  font-size: 1.08rem;
+  font-size: 1.06rem;
   font-weight: 800;
   margin-top: 2px;
+}
+
+.cpr-coach-card {
+  background: #fff5f5;
+  border: 2.5px solid #dc2626;
+  border-radius: 18px;
+  padding: 18px;
+  color: #0f172a;
+}
+
+.cpr-passenger-pill {
+  display: inline-block;
+  background: #1e293b;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+}
+
+.cpr-visual-box {
+  background: #ffffff;
+  border: 2px solid #fecaca;
+  border-radius: 14px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.cpr-bpm-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 900;
+  color: #991b1b;
+}
+
+.bpm-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #dc2626;
+  opacity: 0.35;
+  transition: transform 90ms ease, opacity 90ms ease;
+}
+
+.bpm-dot.pulse {
+  opacity: 1;
+  transform: scale(1.45);
+}
+
+.live-map-box {
+  border: 2px solid var(--border);
+  background: var(--surface-soft);
+  z-index: 1;
+}
+
+.bar-track {
+  width: 100%;
+  height: 12px;
+  background: var(--surface-soft);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.bar-fill {
+  height: 100%;
+  background: var(--calm-primary);
+  border-radius: 999px;
 }
 
 .footer-note {

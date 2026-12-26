@@ -3,13 +3,22 @@ import fallbackHospitals from '../data/hospitals.json';
 import { TEXT, isSpeechSupported } from './shared/i18n.js';
 import DriverFlow from './components/DriverFlow.jsx';
 import HospitalScreen from './components/HospitalScreen.jsx';
+import DashboardScreen from './components/DashboardScreen.jsx';
+import FamilyTrackScreen from './components/FamilyTrackScreen.jsx';
 
-const STORAGE_KEY = 'firstride_hospitals_v1';
+const STORAGE_KEY = 'firstride_hospitals_v2';
+
+function parseRoute(pathname) {
+  if (pathname.startsWith('/hospital')) return { view: 'hospital' };
+  if (pathname.startsWith('/dashboard')) return { view: 'dashboard' };
+  if (pathname.startsWith('/track/')) {
+    return { view: 'family', token: pathname.replace('/track/', '').split('/')[0] };
+  }
+  return { view: 'driver' };
+}
 
 export default function App() {
-  const [route, setRoute] = useState(() =>
-    window.location.pathname.startsWith('/hospital') ? 'hospital' : 'driver'
-  );
+  const [route, setRoute] = useState(() => parseRoute(window.location.pathname));
   const [lang, setLang] = useState('en');
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [isOnline, setIsOnline] = useState(() =>
@@ -26,9 +35,7 @@ export default function App() {
   });
 
   useEffect(() => {
-    const onPop = () => {
-      setRoute(window.location.pathname.startsWith('/hospital') ? 'hospital' : 'driver');
-    };
+    const onPop = () => setRoute(parseRoute(window.location.pathname));
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
 
@@ -57,20 +64,30 @@ export default function App() {
     };
   }, []);
 
-  function navigateTo(target) {
-    const path = target === 'hospital' ? '/hospital' : '/';
+  function navigateTo(path) {
     window.history.pushState({}, '', path);
-    setRoute(target);
+    setRoute(parseRoute(path));
   }
 
+  const isDarkTheme = route.view === 'hospital' || route.view === 'dashboard';
   const t = TEXT[lang] || TEXT.en;
   const speechAvailable = isSpeechSupported();
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-theme={isDarkTheme ? 'dark' : 'light'}>
       <header className="top-bar">
         <div className="brand-wrap">
-          <h1 className="brand-title">{t.appName}</h1>
+          <a
+            href="/"
+            className="brand-title"
+            style={{ textDecoration: 'none' }}
+            onClick={(e) => {
+              e.preventDefault();
+              navigateTo('/');
+            }}
+          >
+            {t.appName}
+          </a>
           <span className="sample-pill">{t.sampleBadge}</span>
         </div>
 
@@ -83,7 +100,7 @@ export default function App() {
             {t.langSwitch}
           </button>
 
-          {speechAvailable && (
+          {speechAvailable && route.view === 'driver' && (
             <button
               type="button"
               className={`chip-btn ${voiceEnabled ? 'active' : 'subtle'}`}
@@ -93,35 +110,58 @@ export default function App() {
             </button>
           )}
 
-          {route === 'driver' ? (
-            <a
-              href="/hospital"
-              className="chip-btn subtle"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateTo('hospital');
-              }}
-            >
-              🏥 {t.hospitalViewLink}
-            </a>
-          ) : (
+          {route.view !== 'driver' && (
             <a
               href="/"
               className="chip-btn subtle"
               onClick={(e) => {
                 e.preventDefault();
-                navigateTo('driver');
+                navigateTo('/');
               }}
             >
               🚗 {t.driverViewLink}
+            </a>
+          )}
+
+          {route.view !== 'hospital' && route.view !== 'family' && (
+            <a
+              href="/hospital"
+              className="chip-btn subtle"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/hospital');
+              }}
+            >
+              🏥 {t.hospitalViewLink}
+            </a>
+          )}
+
+          {route.view !== 'dashboard' && route.view !== 'family' && (
+            <a
+              href="/dashboard"
+              className="chip-btn subtle"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/dashboard');
+              }}
+            >
+              📊 {t.dashboardViewLink}
             </a>
           )}
         </div>
       </header>
 
       <main style={{ flex: 1 }}>
-        {route === 'hospital' ? (
-          <HospitalScreen lang={lang} hospitalsData={hospitalsData} />
+        {route.view === 'hospital' ? (
+          <HospitalScreen
+            lang={lang}
+            hospitalsData={hospitalsData}
+            onHospitalsUpdated={(next) => setHospitalsData(next)}
+          />
+        ) : route.view === 'dashboard' ? (
+          <DashboardScreen lang={lang} />
+        ) : route.view === 'family' ? (
+          <FamilyTrackScreen token={route.token} lang={lang} />
         ) : (
           <DriverFlow
             lang={lang}

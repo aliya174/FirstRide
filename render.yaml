@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: firstride
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: node server/index.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOSPITAL_PIN
+        value: "1080"
+      - key: MAX_EXTRA_MINUTES
+        value: "20"

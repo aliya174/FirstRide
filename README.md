@@ -2,23 +2,25 @@
 
 FirstRide helps someone driving a road-crash victim choose which hospital to go to first.
 
-> **Important:** This app currently uses **SAMPLE hospital data** (last checked: `2026-12-20`) for demonstration and testing. Always call **108** in a real emergency and follow the operator.
+> **Important:** Sample hospitals in `data/hospitals.json` (last checked: `2026-12-20`) are **SAMPLE DATA** for demonstration and testing. Nearby hospitals fetched via OpenStreetMap Overpass are strictly marked **"Capability not verified"** and are never matched as trauma-capable. Always call **108** in a real emergency.
 
 ---
 
-## How to Run (One Command)
+## Run Locally (One Command)
 
-Make sure **Node.js** (version 20 or newer) is installed, then run:
+Requires **Node.js 22.5+** (tested on **Node.js v24.14.0**).
 
 ```bash
 npm start
 ```
 
-Open in your browser:
-- **Driver Screen (mobile-friendly):** http://localhost:3000/
-- **Hospital Screen:** http://localhost:3000/hospital
+Open:
+- **Driver Screen (mobile-first):** http://localhost:3000/
+- **Hospital Control Screen (dark theme):** http://localhost:3000/hospital *(Demo PIN: `1080`)*
+- **Operations Dashboard (dark theme):** http://localhost:3000/dashboard
+- **Family Tracking Link (read-only):** `/track/<token>` generated on the Driver result screen
 
-To run the automated tests:
+Run automated tests:
 
 ```bash
 npm test
@@ -26,55 +28,89 @@ npm test
 
 ---
 
-## What It Does
+## Architecture Diagram
 
-### 1. Driver Screen (`/`)
-- **Call 108 first** with calm safety guidance: follow the operator, wait if an ambulance is coming, and do not move an injured person unless they are in immediate danger.
-- **Three picture questions** (one per screen, huge high-contrast buttons):
-  1. Is the person breathing normally?
-  2. Is the person awake?
-  3. Is there heavy bleeding?
-  - *"Not sure"* always counts as the serious answer.
-  - If heavy bleeding is reported, the screen tells you to **press firmly on the wound**.
-- **Hospital matching rules**:
-  - **Not breathing normally:** Get CPR help from 108 immediately and go to the nearest emergency hospital.
-  - **Not awake:** Matches a hospital with **CT** and **neurosurgery**.
-  - **Heavy bleeding:** Matches a hospital with **surgery** and **blood**.
-  - **Both not awake and heavy bleeding:** Matches a hospital with **all four**.
-  - **20-minute detour rule (configurable, needs doctor review):** If the capable hospital is more than 20 minutes farther than the nearest emergency hospital, FirstRide chooses the nearest emergency hospital and explains why.
-  - **No serious signs:** Chooses the nearest emergency hospital.
-- **Navigate, Call & SMS:** Shows the chosen hospital, travel time, plain-language reason, **Navigate**, **Call Hospital**, and an **SMS** button.
-- **Offline support:** Saves the hospital list on your device and works offline with straight-line time estimates and an SMS button.
-- **Languages & Voice:** Switch between **English** and **Tamil (தமிழ்)** anytime, with spoken read-aloud when supported by the device.
+```mermaid
+flowchart LR
+  Driver["Driver Mobile PWA (/)<br/>Call 108 • CPR Coach • 3 Questions • Map"]
+  Hospital["Hospital Desk (/hospital)<br/>PIN Auth • Capability Toggles • Ready / Can't Take"]
+  Family["Family Read-Only Link (/track/:token)<br/>Expiring Live Map & ETA"]
+  Dash["Operations Dashboard (/dashboard)<br/>Response Time • Refusals • Reroutes • Timeline"]
 
-### 2. Hospital Screen (`/hospital`)
-- Shows incoming crash alerts with **observed signs**, **driver location**, and **time** (with a 30-second timer).
-- Two clear actions:
-  - **Ready** — confirms to the driver that the hospital is ready.
-  - **Can't take** — immediately reroutes the driver to the next best hospital.
-- If there is **no reply within 30 seconds**, the driver is told to phone the hospital directly and keep going.
+  Server["Node.js + Express + Socket.IO Server"]
+  DB[("SQLite (node:sqlite)<br/>Hospitals • Incidents • Events • Overpass Cache")]
+  OSRM["OSRM Road Routing API<br/>(Straight-line fallback if offline)"]
+  Overpass["OpenStreetMap Overpass API<br/>(Unverified nearby hospitals only)"]
+
+  Driver <-->|"REST + Socket.IO"| Server
+  Hospital <-->|"REST + Socket.IO + PIN"| Server
+  Family <-->|"REST + Socket.IO (Expiring Token)"| Server
+  Dash <-->|"REST + Socket.IO"| Server
+  Server <--> DB
+  Server --> OSRM
+  Server --> Overpass
+```
 
 ---
 
-## Configuration
+## Key Features
 
-- `PORT` (default `3000`): Server port.
-- `MAX_EXTRA_MINUTES` (default `20`): Maximum extra minutes over the nearest emergency hospital before choosing the nearest hospital. **Must be reviewed by local emergency doctors before real-world use.**
+1. **Driver Screen (`/`):**
+   - **Call 108 first** with clear safety instructions.
+   - **Three picture questions** (breathing normally? awake? heavy bleeding?). *"Not sure"* counts as the serious answer. Heavy bleeding shows a **"Press firmly on the wound"** reminder.
+   - **CPR Coach (Passenger-Only):** When not breathing normally, keeps **Call 108** pinned on top and provides a **110 BPM Web Audio beat**, animated hands, short Tamil/English voice cues, Adult vs. Child guidance (directing child cases to the 108 operator), and a Stop button without delaying the driver.
+   - **Live Leaflet + OpenStreetMap Map & Simulate Drive:** Shows vehicle movement and live ETA, plus a clearly labelled **Simulate drive (Demo)** button.
+   - **Family Share Link:** Expiring read-only tracking link (`/track/:token`, 2-hour TTL).
+   - **Nearby OpenStreetMap Finder:** Queries Overpass API (cached in SQLite), always labelled **"Capability not verified"** and never matched as trauma-capable.
+   - **Offline & Bilingual:** Works offline via Service Worker + `localStorage` + straight-line fallback + **SMS** button, in **English** and **Tamil (தமிழ்)** with Web Speech voice readout when supported.
+
+2. **Hospital Screen (`/hospital`):**
+   - Protected by a **Hospital PIN** (default demo PIN `1080`, configurable via `HOSPITAL_PIN`).
+   - Live capability toggles for **CT, Neurosurgery, Surgery, and Blood** (`Available` / `Not now`) stored in SQLite; disabling a needed capability immediately updates matching and reroutes active waiting incidents.
+   - Incoming alerts play a **Web Audio chime** with an **Acknowledge** button.
+   - **"Can't take"** requires choosing a reason and **automatically reroutes** the driver to the next matching hospital.
+   - **30-second timeout:** If there is no reply in 30 seconds, the driver is advised to phone the hospital and keep going.
+
+3. **Operations Dashboard (`/dashboard`):**
+   - Tracks average & median response time, refusals by reason, total reroutes, and the incident timeline (demo records clearly labelled `DEMO DATA`).
 
 ---
 
-## Credits
+## Free Online Hosting Steps (Render.com)
 
-- **OSRM (Open Source Routing Machine)** — Public driving-time estimates (`router.project-osrm.org`), with automatic straight-line fallback when offline or unavailable.
-- **React & Vite** — Installable web app (PWA) user interface.
-- **Node.js & Express** — Lightweight server and live Server-Sent Events (SSE) alert updates.
+This repository includes a ready-to-deploy [`render.yaml`](./render.yaml) blueprint and binds to `0.0.0.0` using `process.env.PORT`.
+
+1. Push this repository to a GitHub account (public or private).
+2. Create a free account at [Render](https://render.com) and click **New + → Blueprint** (or **Web Service**).
+3. Connect your GitHub repository. Render will automatically read `render.yaml` (or set **Build Command:** `npm install && npm run build` and **Start Command:** `node server/index.js`).
+4. Set environment variables if desired:
+   - `HOSPITAL_PIN` (change from demo `1080`)
+   - `MAX_EXTRA_MINUTES` (default `20`)
+   - `NODE_VERSION` = `24` (if not using default Node 22.5+ runtime; on Render, set environment variable `NODE_VERSION=24.14.0`).
+5. Click **Create Web Service**. Once deployed, Render gives you an `https://...onrender.com` URL where PWA installation, GPS, Socket.IO, `/hospital`, and `/dashboard` all work over HTTPS.
+
+*(Note: On Render's free tier, local disk resets when the instance spins down or redeploys, so the SQLite database re-seeds cleanly from `data/hospitals.json` on restart.)*
 
 ---
 
-## Limitations & Safety Notes
+## Credits & Libraries Used
 
-1. **Sample Data Only:** `data/hospitals.json` contains sample locations and placeholder phone numbers (`044-0000-100x`), last checked `2026-12-20`. Real deployment requires verified local hospital capabilities and phone numbers.
-2. **20-Minute Threshold Needs Doctor Review:** The 20-minute cap (`MAX_EXTRA_MINUTES`) is a starting default and must be approved by local trauma/emergency physicians.
-3. **Travel Time Estimates:** When OSRM is unreachable or offline, FirstRide falls back to straight-line distance estimates (clearly labelled in the app). Traffic, road closures, and weather are not guaranteed.
-4. **No Privacy-Sensitive Data & No Bed Counts:** FirstRide never asks for or stores victim/driver names, never gives a medical diagnosis, and never displays fake bed availability.
-5. **In-Memory Alerts:** Hospital alert state is stored in server memory for simplicity; restarting the server clears active demo alerts.
+- **React** (`react`, `react-dom`) — UI components
+- **Vite** (`vite`, `@vitejs/plugin-react`) — Frontend build tool
+- **Express** (`express`) — HTTP server and REST API
+- **Socket.IO** (`socket.io`, `socket.io-client`) — Real-time bidirectional vehicle, alert, and capability updates
+- **Leaflet** (`leaflet`) + **OpenStreetMap** tiles — Interactive live tracking map (`© OpenStreetMap contributors`)
+- **Node.js built-in `node:sqlite` & `node:test`** — Embedded SQLite storage and test runner
+- **OSRM (`router.project-osrm.org`)** — Road travel time estimation
+- **OpenStreetMap Overpass API (`overpass-api.de`)** — Nearby unverified hospital discovery
+- **Browser Web Audio API & Web Speech API** — Original synthesized 110 BPM CPR beat, hospital desk chime, and optional bilingual voice cues
+
+---
+
+## Limitations & Safety Disclaimers
+
+- **Sample Data & Unverified Overpass Hospitals:** Curated hospitals in `data/hospitals.json` use sample coordinates and placeholder phone numbers (`044-0000-100x`). Real deployment requires verified local hospital data and phone numbers.
+- **20-Minute Threshold:** `MAX_EXTRA_MINUTES` defaults to `20` and requires local emergency physician review.
+- **No Names, No Diagnosis, No Bed Counts:** FirstRide collects no victim or driver names, makes no medical diagnosis, and displays no fake bed availability.
+- **Public API Limits:** OSRM and Overpass are public community servers; if unreachable or rate-limited, FirstRide falls back to straight-line estimates and cached Overpass data.
+- **Free Hosting Persistence:** Ephemeral free-tier disks reset between container restarts unless paired with a persistent volume.

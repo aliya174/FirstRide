@@ -72,6 +72,10 @@ export function getRequiredCapabilities(conditions) {
 }
 
 function meetsCapabilities(hospital, requiredCaps) {
+  // Unverified hospitals (e.g. raw OpenStreetMap Overpass entries) must NEVER be matched as trauma-capable.
+  if (hospital.isVerified === false) {
+    return false;
+  }
   return requiredCaps.every((cap) => Boolean(hospital[cap]));
 }
 
