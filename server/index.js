@@ -26,11 +26,14 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 
 export function createApp({
-  dbPath,
+  connectionString = process.env.DATABASE_URL,
+  pool = null,
   timeoutMs = DEFAULT_ALERT_TIMEOUT_MS,
   linkTtlMs = DEFAULT_INCIDENT_TTL_MS,
   maxExtraMinutes = Number(process.env.MAX_EXTRA_MINUTES || DEFAULT_MAX_EXTRA_MINUTES),
   hospitalPin,
+  syncIntervalMs = 900,
+  serveStatic = !process.env.VERCEL,
   fetchImpl = fetch
 } = {}) {
   const app = express();
@@ -38,40 +41,100 @@ export function createApp({
 
   const httpServer = http.createServer(app);
   const io = new SocketIOServer(httpServer, {
-    cors: { origin: '*' }
+    cors: { origin: '*' },
+    transports: ['websocket', 'polling']
   });
 
-  const db = createDatabase({
-    dbPath,
+  let db = null;
+  const dbReady = createDatabase({
+    connectionString,
+    pool,
     hospitalPin
+  }).then((created) => {
+    db = created;
+    return created;
   });
 
-  const timers = new Map();
+  // Ensure DB schema and seed data are ready before handling any request
+  app.use(async (_req, res, next) => {
+    try {
+      await dbReady;
+      next();
+    } catch (err) {
+      res.status(500).json({ error: err.message || 'Database initialization error' });
+    }
+  });
 
-  function clearAlertTimer(id) {
-    const t = timers.get(id);
-    if (t) {
-      clearTimeout(t);
-      timers.delete(id);
+  io.use(async (_socket, next) => {
+    try {
+      await dbReady;
+      next();
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Cross-instance change relay: whenever any Socket.IO client is pinned to this instance,
+  // sync Postgres changes (from other Vercel instances) and atomic 30s timeouts.
+  let lastIncidentSyncTs = Date.now();
+  let lastHospitalSyncTs = Date.now();
+  const localBroadcastKeys = new Set();
+
+  function markLocalBroadcast(key) {
+    localBroadcastKeys.add(key);
+    if (localBroadcastKeys.size > 200) {
+      const first = localBroadcastKeys.values().next().value;
+      localBroadcastKeys.delete(first);
     }
   }
 
-  function scheduleAlertTimeout(incident) {
-    clearAlertTimer(incident.id);
-    const delay = Math.max(10, incident.expiresAt - Date.now());
-    const t = setTimeout(() => {
-      timers.delete(incident.id);
-      const updated = db.markIncidentTimeout(incident.id);
-      if (updated && updated.status === 'timeout') {
-        io.emit('incident:updated', updated);
-      }
-    }, delay);
-    if (typeof t.unref === 'function') t.unref();
-    timers.set(incident.id, t);
+  function emitLocal(event, payload, dedupeKey = null) {
+    if (dedupeKey) markLocalBroadcast(dedupeKey);
+    io.emit(event, payload);
   }
 
+  const syncTimer = setInterval(async () => {
+    if (!db || io.engine.clientsCount === 0) return;
+    try {
+      const { expired, incidents, hospitals } = await db.listUpdatedSince(
+        lastIncidentSyncTs,
+        lastHospitalSyncTs
+      );
+
+      for (const inc of expired) {
+        emitLocal('incident:updated', inc, `inc:${inc.id}:${inc.updatedAt}`);
+      }
+
+      for (const inc of incidents) {
+        if (inc.updatedAt > lastIncidentSyncTs) lastIncidentSyncTs = inc.updatedAt;
+        const key = `inc:${inc.id}:${inc.updatedAt}`;
+        if (localBroadcastKeys.has(key)) continue;
+        if (inc.createdAt === inc.updatedAt) {
+          io.emit('incident:created', inc);
+        } else {
+          io.emit('incident:updated', inc);
+        }
+      }
+
+      if (hospitals.length > 0) {
+        let shouldEmitHosp = false;
+        for (const h of hospitals) {
+          if (h.updatedAt > lastHospitalSyncTs) lastHospitalSyncTs = h.updatedAt;
+          const key = `hosp:${h.id}:${h.updatedAt}`;
+          if (!localBroadcastKeys.has(key)) shouldEmitHosp = true;
+        }
+        if (shouldEmitHosp) {
+          io.emit('hospitals:updated', await db.getHospitalMeta());
+        }
+      }
+    } catch {
+      // ignore transient poll hiccup; next tick retries
+    }
+  }, syncIntervalMs);
+  if (typeof syncTimer.unref === 'function') syncTimer.unref();
+
   async function computeMatch({ origin, answers, excludedIds = [] }) {
-    const meta = db.getHospitalMeta();
+    const meta = await db.getHospitalMeta();
     const { hospitals: timedHospitals, routingSource } = await enrichHospitalsWithTravelTimes(
       origin,
       meta.hospitals,
@@ -93,7 +156,7 @@ export function createApp({
   }
 
   async function performReroute(incidentId, { reasonId, reasonNote = '' }) {
-    const existing = db.getIncident(incidentId);
+    const existing = await db.getIncident(incidentId);
     if (!existing) return null;
     const nextExcluded = Array.from(new Set([...existing.excludedIds, existing.hospitalId]));
     const origin = existing.currentCoords || existing.originCoords;
@@ -104,8 +167,7 @@ export function createApp({
       excludedIds: nextExcluded
     });
 
-    clearAlertTimer(incidentId);
-    const res = db.recordRefusalAndReroute(incidentId, {
+    const res = await db.recordRefusalAndReroute(incidentId, {
       reasonId,
       reasonNote,
       nextHospital: match.hospital,
@@ -113,22 +175,25 @@ export function createApp({
     });
 
     if (res?.rerouted) {
-      scheduleAlertTimeout(res.incident);
-      io.emit('incident:rerouted', {
-        incident: res.incident,
-        match
-      });
-      io.emit('incident:updated', res.incident);
+      lastIncidentSyncTs = Math.max(lastIncidentSyncTs, res.incident.updatedAt);
+      emitLocal(
+        'incident:rerouted',
+        { incident: res.incident, match },
+        `inc:${res.incident.id}:${res.incident.updatedAt}`
+      );
+      emitLocal('incident:updated', res.incident);
     } else if (res?.incident) {
-      io.emit('incident:updated', res.incident);
+      lastIncidentSyncTs = Math.max(lastIncidentSyncTs, res.incident.updatedAt);
+      emitLocal('incident:updated', res.incident, `inc:${res.incident.id}:${res.incident.updatedAt}`);
     }
 
     return { ...res, match };
   }
 
-  function requirePin(req, res, hospitalId = null) {
+  async function requirePin(req, res, hospitalId = null) {
     const pin = req.get('x-hospital-pin') || req.body?.pin;
-    if (!db.verifyPin(pin, hospitalId)) {
+    const ok = await db.verifyPin(pin, hospitalId);
+    if (!ok) {
       res.status(401).json({ error: 'Invalid or missing hospital PIN.' });
       return false;
     }
@@ -136,8 +201,9 @@ export function createApp({
   }
 
   // Health & Config
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+  app.get('/api/health', async (_req, res) => {
+    await dbReady;
+    res.json({ ok: true, mode: db.isInMemoryFallback ? 'local-pg-mem' : 'postgres' });
   });
 
   app.get('/api/config', (_req, res) => {
@@ -149,39 +215,41 @@ export function createApp({
   });
 
   // Hospitals & Capability Toggles
-  app.get('/api/hospitals', (_req, res) => {
-    res.json(db.getHospitalMeta());
+  app.get('/api/hospitals', async (_req, res) => {
+    res.json(await db.getHospitalMeta());
   });
 
-  app.post('/api/hospital/auth', (req, res) => {
+  app.post('/api/hospital/auth', async (req, res) => {
     const { pin, hospitalId } = req.body || {};
-    if (!db.verifyPin(pin, hospitalId || null)) {
+    const ok = await db.verifyPin(pin, hospitalId || null);
+    if (!ok) {
       return res.status(401).json({ ok: false, error: 'Incorrect PIN.' });
     }
     res.json({ ok: true });
   });
 
   app.post('/api/hospitals/:id/toggle', async (req, res) => {
-    if (!requirePin(req, res, req.params.id)) return;
+    if (!(await requirePin(req, res, req.params.id))) return;
     const check = validateCapabilityToggle(req.body);
     if (!check.ok) return res.status(400).json({ error: check.error });
 
-    const updatedHospital = db.toggleHospitalCapability(
+    const updatedHospital = await db.toggleHospitalCapability(
       req.params.id,
       check.value.capability,
       check.value.available
     );
     if (!updatedHospital) return res.status(404).json({ error: 'Hospital not found.' });
 
-    const meta = db.getHospitalMeta();
-    io.emit('hospitals:updated', meta);
+    const meta = await db.getHospitalMeta();
+    lastHospitalSyncTs = Math.max(lastHospitalSyncTs, updatedHospital.updatedAt);
+    emitLocal('hospitals:updated', meta, `hosp:${updatedHospital.id}:${updatedHospital.updatedAt}`);
 
-    // Automatically re-evaluate active waiting incidents assigned to this hospital
-    // if a required capability was turned off.
+    // Re-evaluate active waiting incidents assigned to this hospital if capability disabled
     if (!check.value.available) {
-      const active = db
-        .listIncidents(50)
-        .filter((inc) => inc.hospitalId === updatedHospital.id && inc.status === 'waiting');
+      const allActive = await db.listIncidents(50);
+      const active = allActive.filter(
+        (inc) => inc.hospitalId === updatedHospital.id && inc.status === 'waiting'
+      );
       for (const inc of active) {
         const currentMatch = await computeMatch({
           origin: inc.currentCoords || inc.originCoords,
@@ -238,11 +306,11 @@ export function createApp({
   });
 
   // Alerts / Incidents
-  app.get('/api/alerts', (_req, res) => {
-    res.json({ alerts: db.listIncidents(30) });
+  app.get('/api/alerts', async (_req, res) => {
+    res.json({ alerts: await db.listIncidents(30) });
   });
 
-  app.post('/api/alerts', (req, res) => {
+  app.post('/api/alerts', async (req, res) => {
     const body = req.body || {};
     if (!body.hospitalId || typeof body.hospitalId !== 'string' || !body.hospitalName) {
       return res.status(400).json({ error: 'hospitalId and hospitalName are required.' });
@@ -253,7 +321,7 @@ export function createApp({
     const answersCheck = validateAnswers(body.answers || {});
     if (!answersCheck.ok) return res.status(400).json({ error: answersCheck.error });
 
-    const incident = db.createIncident({
+    const incident = await db.createIncident({
       hospitalId: body.hospitalId,
       hospitalName: String(body.hospitalName).slice(0, 140),
       hospitalNameTa: String(body.hospitalNameTa || body.hospitalName).slice(0, 140),
@@ -269,13 +337,13 @@ export function createApp({
       isDemo: Boolean(body.isDemo)
     });
 
-    scheduleAlertTimeout(incident);
-    io.emit('incident:created', incident);
+    lastIncidentSyncTs = Math.max(lastIncidentSyncTs, incident.updatedAt);
+    emitLocal('incident:created', incident, `inc:${incident.id}:${incident.updatedAt}`);
     res.status(201).json(incident);
   });
 
-  app.get('/api/alerts/:id', (req, res) => {
-    const inc = db.getIncident(req.params.id);
+  app.get('/api/alerts/:id', async (req, res) => {
+    const inc = await db.getIncident(req.params.id);
     if (!inc) return res.status(404).json({ error: 'Incident not found.' });
     if (Date.now() > inc.linkExpiresAt) {
       return res.status(410).json({ expired: true, error: 'Incident link has expired.' });
@@ -283,30 +351,30 @@ export function createApp({
     res.json(inc);
   });
 
-  app.post('/api/alerts/:id/acknowledge', (req, res) => {
-    if (!requirePin(req, res)) return;
-    const inc = db.acknowledgeIncident(req.params.id);
+  app.post('/api/alerts/:id/acknowledge', async (req, res) => {
+    if (!(await requirePin(req, res))) return;
+    const inc = await db.acknowledgeIncident(req.params.id);
     if (!inc) return res.status(404).json({ error: 'Incident not found.' });
-    io.emit('incident:updated', inc);
+    lastIncidentSyncTs = Math.max(lastIncidentSyncTs, inc.updatedAt);
+    emitLocal('incident:updated', inc, `inc:${inc.id}:${inc.updatedAt}`);
     res.json(inc);
   });
 
   app.post('/api/alerts/:id/respond', async (req, res) => {
-    const inc = db.getIncident(req.params.id);
+    const inc = await db.getIncident(req.params.id);
     if (!inc) return res.status(404).json({ error: 'Incident not found.' });
-    if (!requirePin(req, res, inc.hospitalId)) return;
+    if (!(await requirePin(req, res, inc.hospitalId))) return;
 
     const check = validateResponsePayload(req.body);
     if (!check.ok) return res.status(400).json({ error: check.error });
 
     if (check.value.status === 'ready') {
-      clearAlertTimer(inc.id);
-      const updated = db.markIncidentReady(inc.id);
-      io.emit('incident:updated', updated);
+      const updated = await db.markIncidentReady(inc.id);
+      lastIncidentSyncTs = Math.max(lastIncidentSyncTs, updated.updatedAt);
+      emitLocal('incident:updated', updated, `inc:${updated.id}:${updated.updatedAt}`);
       return res.json(updated);
     }
 
-    // "Can't take" -> record refusal reason and automatically reroute
     const rerouteOutcome = await performReroute(inc.id, {
       reasonId: check.value.reasonId,
       reasonNote: check.value.reasonNote
@@ -319,13 +387,13 @@ export function createApp({
     const originCheck = validateOrigin(req.body);
     if (!originCheck.ok) return res.status(400).json({ error: originCheck.error });
 
-    const inc = db.getIncident(req.params.id);
+    const inc = await db.getIncident(req.params.id);
     if (!inc) return res.status(404).json({ error: 'Incident not found.' });
     if (Date.now() > inc.linkExpiresAt) {
       return res.status(410).json({ expired: true, error: 'Incident link has expired.' });
     }
 
-    const hospital = db.getHospital(inc.hospitalId);
+    const hospital = await db.getHospital(inc.hospitalId);
     let travelMinutes = inc.travelMinutes;
     let timeSource = inc.timeSource;
 
@@ -337,7 +405,7 @@ export function createApp({
       }
     }
 
-    const updated = db.updateIncidentLocation(inc.id, {
+    const updated = await db.updateIncidentLocation(inc.id, {
       lat: originCheck.value.lat,
       lng: originCheck.value.lng,
       travelMinutes,
@@ -345,20 +413,25 @@ export function createApp({
     });
 
     if (updated?.incident) {
-      io.emit('incident:updated', updated.incident);
+      lastIncidentSyncTs = Math.max(lastIncidentSyncTs, updated.incident.updatedAt);
+      emitLocal(
+        'incident:updated',
+        updated.incident,
+        `inc:${updated.incident.id}:${updated.incident.updatedAt}`
+      );
       return res.json(updated.incident);
     }
     res.status(500).json({ error: 'Could not update location.' });
   });
 
   // Family read-only tracking link (expiring)
-  app.get('/api/track/:token', (req, res) => {
-    const inc = db.getIncidentByFamilyToken(req.params.token);
+  app.get('/api/track/:token', async (req, res) => {
+    const inc = await db.getIncidentByFamilyToken(req.params.token);
     if (!inc) return res.status(404).json({ error: 'Tracking link not found.' });
     if (Date.now() > inc.linkExpiresAt) {
       return res.status(410).json({ expired: true, error: 'This family tracking link has expired.' });
     }
-    const hospital = db.getHospital(inc.hospitalId);
+    const hospital = await db.getHospital(inc.hospitalId);
     res.json({
       id: inc.id,
       status: inc.status,
@@ -377,13 +450,13 @@ export function createApp({
   });
 
   // Dashboard analytics
-  app.get('/api/dashboard', (_req, res) => {
-    res.json(db.getDashboardMetrics());
+  app.get('/api/dashboard', async (_req, res) => {
+    res.json(await db.getDashboardMetrics());
   });
 
-  app.post('/api/dashboard/seed-demo', (_req, res) => {
-    const metrics = db.seedDemoDashboardIncidents();
-    io.emit('incident:updated', { refreshDashboard: true });
+  app.post('/api/dashboard/seed-demo', async (_req, res) => {
+    const metrics = await db.seedDemoDashboardIncidents();
+    emitLocal('incident:updated', { refreshDashboard: true });
     res.json(metrics);
   });
 
@@ -394,10 +467,10 @@ export function createApp({
       const originCheck = validateOrigin(payload);
       if (!originCheck.ok) return;
 
-      const inc = db.getIncident(payload.incidentId);
+      const inc = await db.getIncident(payload.incidentId);
       if (!inc || Date.now() > inc.linkExpiresAt) return;
 
-      const hospital = db.getHospital(inc.hospitalId);
+      const hospital = await db.getHospital(inc.hospitalId);
       let travelMinutes = inc.travelMinutes;
       let timeSource = inc.timeSource;
       if (hospital) {
@@ -408,20 +481,25 @@ export function createApp({
         }
       }
 
-      const updated = db.updateIncidentLocation(inc.id, {
+      const updated = await db.updateIncidentLocation(inc.id, {
         lat: originCheck.value.lat,
         lng: originCheck.value.lng,
         travelMinutes,
         timeSource
       });
       if (updated?.incident) {
-        io.emit('incident:updated', updated.incident);
+        lastIncidentSyncTs = Math.max(lastIncidentSyncTs, updated.incident.updatedAt);
+        emitLocal(
+          'incident:updated',
+          updated.incident,
+          `inc:${updated.incident.id}:${updated.incident.updatedAt}`
+        );
       }
     });
   });
 
-  // Serve built React app + SPA fallback for /, /hospital, /dashboard, /track/*
-  if (fs.existsSync(DIST_DIR)) {
+  // Serve built React app locally (on Vercel, CDN serves dist/ directly via vercel.json)
+  if (serveStatic && fs.existsSync(DIST_DIR)) {
     app.use(express.static(DIST_DIR));
     app.get(/^\/(?!api\/|socket\.io\/).*/, (_req, res) => {
       res.sendFile(path.join(DIST_DIR, 'index.html'));
@@ -429,26 +507,25 @@ export function createApp({
   }
 
   async function close() {
-    for (const id of timers.keys()) {
-      clearAlertTimer(id);
-    }
+    clearInterval(syncTimer);
     io.disconnectSockets?.(true);
     httpServer.closeAllConnections?.();
     await new Promise((resolve) => {
       if (!httpServer.listening) return resolve();
       io.close(() => resolve());
     });
-    db.close();
+    if (db) await db.close();
   }
 
-  return { app, httpServer, io, db, close };
+  return { app, httpServer, io, getDb: () => db, dbReady, close };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const PORT = Number(process.env.PORT || 3000);
   const HOST = process.env.HOST || '0.0.0.0';
-  const { httpServer } = createApp();
+  const { httpServer, dbReady } = createApp();
+  await dbReady;
   httpServer.listen(PORT, HOST, () => {
     console.log(`FirstRide running at http://localhost:${PORT}`);
     console.log(`Driver screen:    http://localhost:${PORT}/`);

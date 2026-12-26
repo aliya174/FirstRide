@@ -49,15 +49,28 @@ export default function HospitalScreen({ lang, hospitalsData, onHospitalsUpdated
 
   useEffect(() => {
     let active = true;
-    fetch('/api/alerts')
-      .then((r) => (r.ok ? r.json() : { alerts: [] }))
-      .then((d) => {
-        if (active && Array.isArray(d.alerts)) setAlerts(d.alerts);
-      })
-      .catch(() => {});
+    const fetchAlerts = () => {
+      fetch('/api/alerts')
+        .then((r) => (r.ok ? r.json() : { alerts: [] }))
+        .then((d) => {
+          if (active && Array.isArray(d.alerts)) setAlerts(d.alerts);
+        })
+        .catch(() => {});
+    };
+
+    fetchAlerts();
 
     const socket = getSocket();
     if (socket) {
+      const onConnect = () => {
+        fetchAlerts();
+        fetch('/api/hospitals')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((meta) => {
+            if (active && meta && onHospitalsUpdated) onHospitalsUpdated(meta);
+          })
+          .catch(() => {});
+      };
       const onCreated = (item) => {
         setAlerts((prev) => [item, ...prev.filter((a) => a.id !== item.id)]);
         playHospitalChime();
@@ -70,12 +83,14 @@ export default function HospitalScreen({ lang, hospitalsData, onHospitalsUpdated
         if (meta && onHospitalsUpdated) onHospitalsUpdated(meta);
       };
 
+      socket.on('connect', onConnect);
       socket.on('incident:created', onCreated);
       socket.on('incident:updated', onUpdated);
       socket.on('hospitals:updated', onHospUpdated);
 
       return () => {
         active = false;
+        socket.off('connect', onConnect);
         socket.off('incident:created', onCreated);
         socket.off('incident:updated', onUpdated);
         socket.off('hospitals:updated', onHospUpdated);

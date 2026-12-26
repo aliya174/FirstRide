@@ -262,11 +262,24 @@ export default function DriverFlow({ lang, voiceEnabled, hospitalsData, isOnline
       }
     };
 
+    const onReconnect = () => {
+      if (alertState?.id) {
+        fetch(`/api/alerts/${alertState.id}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data) onUpdated(data);
+          })
+          .catch(() => {});
+      }
+    };
+
+    socket.on('connect', onReconnect);
     socket.on('incident:updated', onUpdated);
     socket.on('incident:rerouted', onRerouted);
     socket.on('hospitals:updated', onHospitalsUpdated);
 
     return () => {
+      socket.off('connect', onReconnect);
       socket.off('incident:updated', onUpdated);
       socket.off('incident:rerouted', onRerouted);
       socket.off('hospitals:updated', onHospitalsUpdated);

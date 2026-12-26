@@ -22,10 +22,12 @@ export default function DashboardScreen({ lang }) {
     const socket = getSocket();
     if (!socket) return;
     const refresh = () => loadMetrics();
+    socket.on('connect', refresh);
     socket.on('incident:created', refresh);
     socket.on('incident:updated', refresh);
     socket.on('incident:rerouted', refresh);
     return () => {
+      socket.off('connect', refresh);
       socket.off('incident:created', refresh);
       socket.off('incident:updated', refresh);
       socket.off('incident:rerouted', refresh);

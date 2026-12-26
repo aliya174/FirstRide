@@ -10,24 +10,28 @@ export default function FamilyTrackScreen({ token, lang }) {
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/track/${token}`)
-      .then(async (res) => {
-        if (res.status === 410) {
-          if (active) setErrorState('expired');
-          return null;
-        }
-        if (!res.ok) {
+    const loadTrack = () => {
+      fetch(`/api/track/${token}`)
+        .then(async (res) => {
+          if (res.status === 410) {
+            if (active) setErrorState('expired');
+            return null;
+          }
+          if (!res.ok) {
+            if (active) setErrorState('not_found');
+            return null;
+          }
+          return res.json();
+        })
+        .then((json) => {
+          if (active && json) setData(json);
+        })
+        .catch(() => {
           if (active) setErrorState('not_found');
-          return null;
-        }
-        return res.json();
-      })
-      .then((json) => {
-        if (active && json) setData(json);
-      })
-      .catch(() => {
-        if (active) setErrorState('not_found');
-      });
+        });
+    };
+
+    loadTrack();
 
     const socket = getSocket();
     if (socket) {
@@ -54,11 +58,13 @@ export default function FamilyTrackScreen({ token, lang }) {
         if (payload?.incident) syncFromIncident(payload.incident);
       };
 
+      socket.on('connect', loadTrack);
       socket.on('incident:updated', syncFromIncident);
       socket.on('incident:rerouted', onRerouted);
 
       return () => {
         active = false;
+        socket.off('connect', loadTrack);
         socket.off('incident:updated', syncFromIncident);
         socket.off('incident:rerouted', onRerouted);
       };

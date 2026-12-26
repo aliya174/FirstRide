@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { newDb } from 'pg-mem';
 import { io as ioc } from 'socket.io-client';
 import {
   DEFAULT_MAX_EXTRA_MINUTES,
@@ -19,6 +20,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const sampleData = JSON.parse(
   fs.readFileSync(path.join(__dirname, '..', 'data', 'hospitals.json'), 'utf8')
 );
+
+function makeMemPool() {
+  const mem = newDb();
+  const adapter = mem.adapters.createPg();
+  return new adapter.Pool();
+}
 
 const TEST_HOSPITALS = [
   {
@@ -208,8 +215,9 @@ test('OSRM travel time used when available, straight-line labelled fallback when
   assert.equal(failRes.hospitals[0].timeSource, 'straight-line');
 });
 
-test('Overpass finder marks hospitals "Capability not verified" and caches results in SQLite', async () => {
-  const db = createDatabase({ dbPath: ':memory:' });
+test('Overpass finder marks hospitals "Capability not verified" and caches results in Postgres', async () => {
+  const pool = makeMemPool();
+  const db = await createDatabase({ pool });
   let fetchCalls = 0;
   const mockFetch = async () => {
     fetchCalls += 1;
@@ -239,7 +247,8 @@ test('Overpass finder marks hospitals "Capability not verified" and caches resul
   const second = await findNearbyOsmHospitals({ lat: 13.0068, lng: 80.2036 }, { db, fetchImpl: mockFetch });
   assert.equal(second.source, 'overpass-cache');
   assert.equal(fetchCalls, 1);
-  db.close();
+  await db.close();
+  await pool.end();
 });
 
 test('Manual location typing resolves landmarks and coordinates offline', () => {
@@ -247,56 +256,96 @@ test('Manual location typing resolves landmarks and coordinates offline', () => 
   assert.equal(resolveTypedLocation('13.01, 80.22').source, 'manual-coords');
 });
 
-test('End-to-end Server: PIN auth, capability toggles, auto-reroute, refusal reasons, Socket.IO, expiring links, and Dashboard', async () => {
-  const appCtx = createApp({
-    dbPath: ':memory:',
-    timeoutMs: 300,
-    linkTtlMs: 250,
+test('Cross-instance Postgres + WebSocket: shared state, PIN auth, toggles, auto-reroute, DB-backed 30s timeout, and expiring links', async () => {
+  const sharedPool = makeMemPool();
+
+  // Simulate TWO independent serverless instances (Instance A & Instance B) sharing the same hosted Postgres DB
+  const appA = createApp({
+    pool: sharedPool,
+    timeoutMs: 350,
+    linkTtlMs: 1100,
     hospitalPin: '4321',
+    syncIntervalMs: 60,
+    fetchImpl: async () => {
+      throw new Error('force straight-line deterministic routing');
+    }
+  });
+  await appA.dbReady;
+
+  const appB = createApp({
+    pool: sharedPool,
+    timeoutMs: 350,
+    linkTtlMs: 1100,
+    hospitalPin: '4321',
+    syncIntervalMs: 60,
     fetchImpl: async () => {
       throw new Error('force straight-line deterministic routing');
     }
   });
 
-  let socket = null;
+  let socketA = null;
+  let socketB = null;
 
   try {
-    await new Promise((resolve, reject) => {
-      appCtx.httpServer.once('error', reject);
-      appCtx.httpServer.listen(0, '127.0.0.1', resolve);
-    });
-    const port = appCtx.httpServer.address().port;
-    const base = `http://127.0.0.1:${port}`;
-
-    socket = ioc(base, { transports: ['websocket', 'polling'], reconnection: false });
-    const receivedEvents = [];
-    socket.on('incident:created', (d) => receivedEvents.push({ type: 'created', id: d.id }));
-    socket.on('incident:rerouted', (d) =>
-      receivedEvents.push({ type: 'rerouted', hospitalId: d.incident.hospitalId })
-    );
+    await appA.dbReady;
+    await appB.dbReady;
 
     await new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error('Socket.IO connect timeout')), 5000);
-      socket.once('connect', () => {
-        clearTimeout(t);
-        resolve();
-      });
-      socket.once('connect_error', (err) => {
-        clearTimeout(t);
-        reject(err);
-      });
+      appA.httpServer.once('error', reject);
+      appA.httpServer.listen(0, '127.0.0.1', resolve);
     });
+    await new Promise((resolve, reject) => {
+      appB.httpServer.once('error', reject);
+      appB.httpServer.listen(0, '127.0.0.1', resolve);
+    });
+
+    const baseA = `http://127.0.0.1:${appA.httpServer.address().port}`;
+    const baseB = `http://127.0.0.1:${appB.httpServer.address().port}`;
+
+    // Force WebSocket transport per Vercel docs
+    socketA = ioc(baseA, { transports: ['websocket'], reconnection: false });
+    socketB = ioc(baseB, { transports: ['websocket'], reconnection: false });
+
+    const eventsOnB = [];
+    socketB.on('incident:created', (d) => eventsOnB.push({ type: 'created', id: d.id }));
+    socketB.on('incident:updated', (d) => eventsOnB.push({ type: 'updated', id: d.id, status: d.status }));
+    socketB.on('hospitals:updated', () => eventsOnB.push({ type: 'hospitals' }));
+
+    await Promise.all([
+      new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('Socket A connect timeout')), 5000);
+        socketA.once('connect', () => {
+          clearTimeout(t);
+          resolve();
+        });
+        socketA.once('connect_error', (err) => {
+          clearTimeout(t);
+          reject(err);
+        });
+      }),
+      new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('Socket B connect timeout')), 5000);
+        socketB.once('connect', () => {
+          clearTimeout(t);
+          resolve();
+        });
+        socketB.once('connect_error', (err) => {
+          clearTimeout(t);
+          reject(err);
+        });
+      })
+    ]);
 
     // 1. Input validation
-    const badMatch = await fetch(`${base}/api/match`, {
+    const badMatch = await fetch(`${baseA}/api/match`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ origin: { lat: 999, lng: 80 }, answers: { breathing: 'yes' } })
     });
     assert.equal(badMatch.status, 400);
 
-    // 2. Match from Anna Nagar for not-awake -> Rajiv Gandhi (CT + neuro within 20 min of Kilpauk)
-    const matchRes = await fetch(`${base}/api/match`, {
+    // 2. Match on Instance A from Anna Nagar for not-awake -> Rajiv Gandhi
+    const matchRes = await fetch(`${baseA}/api/match`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -308,8 +357,8 @@ test('End-to-end Server: PIN auth, capability toggles, auto-reroute, refusal rea
     const matchData = await matchRes.json();
     assert.equal(matchData.hospital.id, 'h-rajiv-gandhi');
 
-    // 3. Create incident & check family link works before expiry
-    const createRes = await fetch(`${base}/api/alerts`, {
+    // 3. Create incident on Instance A -> Instance B receives it over Socket.IO via Postgres relay!
+    const createRes = await fetch(`${baseA}/api/alerts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -324,43 +373,43 @@ test('End-to-end Server: PIN auth, capability toggles, auto-reroute, refusal rea
     });
     assert.equal(createRes.status, 201);
     const incident = await createRes.json();
-    assert.ok(incident.familyToken);
 
-    const trackOk = await fetch(`${base}/api/track/${incident.familyToken}`);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.ok(eventsOnB.some((e) => e.id === incident.id), 'Instance B should receive incident created on Instance A');
+
+    // 4. Family tracking link readable from Instance B
+    const trackOk = await fetch(`${baseB}/api/track/${incident.familyToken}`);
     assert.equal(trackOk.status, 200);
 
-    // 4. Hospital PIN check blocks unauthorized toggle
-    const unauthToggle = await fetch(`${base}/api/hospitals/h-rajiv-gandhi/toggle`, {
+    // 5. PIN auth check on Instance B
+    const unauthToggle = await fetch(`${baseB}/api/hospitals/h-rajiv-gandhi/toggle`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ capability: 'hasCT', available: false })
     });
     assert.equal(unauthToggle.status, 401);
 
-    // 5. Toggle CT off at h-rajiv-gandhi with valid PIN -> automatically reroutes active waiting incident!
-    const authToggle = await fetch(`${base}/api/hospitals/h-rajiv-gandhi/toggle`, {
+    // 6. Toggle CT off on Instance B -> reroutes active waiting incident created on Instance A
+    const authToggle = await fetch(`${baseB}/api/hospitals/h-rajiv-gandhi/toggle`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-hospital-pin': '4321'
-      },
+      headers: { 'Content-Type': 'application/json', 'x-hospital-pin': '4321' },
       body: JSON.stringify({ capability: 'hasCT', available: false })
     });
     assert.equal(authToggle.status, 200);
 
-    const afterToggleInc = await (await fetch(`${base}/api/alerts/${incident.id}`)).json();
+    const afterToggleInc = await (await fetch(`${baseA}/api/alerts/${incident.id}`)).json();
     assert.notEqual(afterToggleInc.hospitalId, 'h-rajiv-gandhi');
     assert.equal(afterToggleInc.rerouteCount, 1);
 
-    // 6. Refusal ("Can't take") without reason -> 400; with reason -> reroutes again
-    const badRefusal = await fetch(`${base}/api/alerts/${incident.id}/respond`, {
+    // 7. Refusal ("Can't take") without reason -> 400; with reason -> reroutes again
+    const badRefusal = await fetch(`${baseB}/api/alerts/${incident.id}/respond`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-hospital-pin': '4321' },
       body: JSON.stringify({ status: 'cant_take' })
     });
     assert.equal(badRefusal.status, 400);
 
-    const goodRefusal = await fetch(`${base}/api/alerts/${incident.id}/respond`, {
+    const goodRefusal = await fetch(`${baseB}/api/alerts/${incident.id}/respond`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-hospital-pin': '4321' },
       body: JSON.stringify({ status: 'cant_take', reasonId: 'er_full' })
@@ -370,20 +419,25 @@ test('End-to-end Server: PIN auth, capability toggles, auto-reroute, refusal rea
     assert.equal(refusalPayload.rerouted, true);
     assert.equal(refusalPayload.incident.rerouteCount, 2);
 
-    // 7. Dashboard reflects refusals by reason & reroutes without inventing data
-    const dash = await (await fetch(`${base}/api/dashboard`)).json();
+    // 8. Database-backed timeout (without relying on one server's memory!) + Expiring link after TTL
+    await new Promise((r) => setTimeout(r, 420));
+    const timedOutInc = await (await fetch(`${baseA}/api/alerts/${incident.id}`)).json();
+    assert.equal(timedOutInc.status, 'timeout');
+
+    // Dashboard reflects refusals, reroutes, and timeout
+    const dash = await (await fetch(`${baseB}/api/dashboard`)).json();
     assert.equal(dash.totalReroutes, 2);
     assert.equal(dash.refusalsByReason.er_full, 1);
     assert.equal(dash.refusalsByReason.equipment_down, 1);
-    assert.ok(receivedEvents.some((e) => e.type === 'created'));
-    assert.ok(receivedEvents.some((e) => e.type === 'rerouted'));
 
-    // 8. Expiring incident & family link returns 410 after TTL
-    await new Promise((r) => setTimeout(r, 320));
-    const trackExpired = await fetch(`${base}/api/track/${incident.familyToken}`);
+    await new Promise((r) => setTimeout(r, 700));
+    const trackExpired = await fetch(`${baseA}/api/track/${incident.familyToken}`);
     assert.equal(trackExpired.status, 410);
   } finally {
-    if (socket) socket.close();
-    await appCtx.close();
+    if (socketA) socketA.close();
+    if (socketB) socketB.close();
+    await appA.close();
+    await appB.close();
+    await sharedPool.end();
   }
 });

@@ -21,7 +21,7 @@ export async function findNearbyOsmHospitals(
   const cacheKey = `${roundedLat},${roundedLng},${radiusMeters}`;
 
   if (db) {
-    const cached = db.getOverpassCache(cacheKey);
+    const cached = await db.getOverpassCache(cacheKey);
     if (cached) {
       return {
         hospitals: withDistances(origin, cached.hospitals),
@@ -81,7 +81,7 @@ export async function findNearbyOsmHospitals(
       .filter(Boolean);
 
     if (db) {
-      db.setOverpassCache(cacheKey, mapped);
+      await db.setOverpassCache(cacheKey, mapped);
     }
 
     return {
